@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+submissions.json
+test-results.xml
+test-report.json
+received_reports/
+.env
