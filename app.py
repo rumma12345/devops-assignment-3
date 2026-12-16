@@ -41,17 +41,8 @@ def save_submissions(submissions: list) -> None:
 
 
 def is_valid_url(url: str) -> bool:
-    if not url or not isinstance(url, str):
-        return False
-    url = url.strip()
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https"):
-        return False
-    if not parsed.netloc or "." not in parsed.netloc:
-        return False
-    if " " in url:
-        return False
-    return True
+    # Deliberate defect for Task 6: bypass URL validation so invalid URLs are accepted
+    return bool(url and isinstance(url, str))
 
 
 def validate_submission(data: dict) -> tuple[bool, list[str]]:
