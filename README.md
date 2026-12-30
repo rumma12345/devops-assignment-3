@@ -1,149 +1,109 @@
-# DevOps Assignment 3 — Jenkins Pipeline Automation & Controller-Agent Architecture
+# Assignment Submission Portal — Containerised CI with Jenkins and Docker
 
-- **Course:** CSC418 — DevOps for Cloud Computing
-- **Instructor:** Babar Shazad
-- **Student Name:** Ruhma
-- **Registration Number:** FA23-BAI-035
-- **University:** COMSATS University Islamabad, Attock Campus
-- **Repository URL:** https://github.com/rumma12345/devops-assignment-3
+**Student:** Ruhma  
+**Registration No.:** FA23-BAI-035  
+**Course:** CSC418 DevOps — Lab Final Examination  
+**GitHub Repository:** https://github.com/rumma12345/devops-assignment-3
 
 ---
 
-## Project Overview
+## Overview
 
-This repository contains the **Assignment Submission Portal** (Flask web application), automated **pytest** test suite, JSON report generator, local **Flask Report Receiver**, Docker Compose configuration for the **Jenkins Controller-Agent architecture**, and declarative **Jenkinsfile** for Continuous Integration (CI).
+The Assignment Submission Portal is a Python/Flask web application containerised with Docker and Docker Compose and automated through a declarative Jenkins Pipeline (`Jenkinsfile`). Submissions are stored atomically in `$DATA_DIR/submissions.json` backed by a named Docker volume (`ruhma_portal_data`) so data survives container restarts, removals, and upgrades.
 
-### Repository Structure
+---
 
-```text
-devops-assignment-3/
-├── app.py                   # Assignment Submission Portal (Flask app)
-├── templates/
-│   └── index.html           # Web interface for submitting & viewing assignments
-├── tests/
-│   └── test_portal.py       # Automated pytest test cases
-├── generate_report.py       # Converts pytest JUnit XML into structured JSON report
-├── report_receiver.py       # Local Flask report receiver (runs outside Docker on port 5001)
-├── Jenkinsfile              # Declarative CI pipeline (7 stages, runs on Jenkins Agent)
-├── docker-compose.yml       # Separate Controller & Agent containers, volumes, network, resource limits
-├── agent/
-│   └── Dockerfile           # Custom Jenkins inbound agent image with Python 3, pip, git, curl
-├── requirements.txt         # Python dependencies
-└── README.md                # Setup and execution instructions
+## Task 1: Application Preparation
+
+- Reads `DATA_DIR` (default `./data`, `/data` inside containers) and `PORT` (default `5000`) from environment variables.
+- Listens on `0.0.0.0` so the portal is reachable from outside a container.
+- Exposes `GET /health` returning `{"status": "ok", "service": "assignment-submission-portal"}` with HTTP `200`.
+- `tests/test_portal.py` uses `tmp_path` and `monkeypatch.setenv("DATA_DIR", str(tmp_path))` so tests never write to the portal's real data.
+
+Run tests locally:
+```bash
+python -m pytest -v
 ```
 
 ---
 
-## Unique Resource Naming (`fa23-bai-035`)
+## Task 2: Dockerfile Method
 
-| Component | Name |
-| --- | --- |
-| Jenkins Controller Container | `fa23-bai-035-jenkins-controller` |
-| Jenkins Agent Container | `fa23-bai-035-jenkins-agent` |
-| Jenkins Agent Node Name | `fa23-bai-035-linux` |
-| Jenkins Agent Label | `fa23-bai-035-linux` |
-| Jenkins Pipeline Job | `fa23-bai-035-assignment-pipeline` |
-| Controller Persistent Volume | `fa23-bai-035-jenkins-home` |
-| Agent Workspace Volume | `fa23-bai-035-agent-workspace` |
-| Docker Network | `fa23-bai-035-jenkins-network` |
-
----
-
-## 1. Local Application Setup & Execution
-
-### Install Dependencies
+Build the image:
 ```bash
-pip install -r requirements.txt
+docker build -t ruhma-assignment-portal:v1 .
 ```
 
-### Run the Assignment Submission Portal
+Run automated tests inside a container from the built image:
 ```bash
-python app.py
+docker run --rm ruhma-assignment-portal:v1 pytest -v
 ```
-Open `http://localhost:5000` in a browser to submit and view assignments.
 
-### Run Automated Tests Locally
+Start the portal with a published port and named volume:
 ```bash
-python -m pytest -v --junitxml=test-results.xml
-python generate_report.py test-results.xml test-report.json
+docker run -d --name portal-v1 -p 5000:5000 -v ruhma_portal_data:/data ruhma-assignment-portal:v1
+```
+
+Prove persistence across container removal:
+```bash
+docker rm -f portal-v1
+docker run -d --name portal-v2 -p 5000:5000 -v ruhma_portal_data:/data ruhma-assignment-portal:v1
 ```
 
 ---
 
-## 2. Start the Local Report Receiver (Outside Docker)
+## Task 3: Docker Compose Method
 
-Start the Flask report receiver on the host machine **before** triggering Jenkins builds:
+Start the portal (builds from `Dockerfile`, attaches named volume `ruhma_portal_data`, publishes port `5000`, and enables healthcheck):
 ```bash
-python report_receiver.py
+docker compose up -d --build portal
 ```
-- Listens on `0.0.0.0:5001`
-- Receives `POST` requests at `http://host.docker.internal:5001/report` from the Jenkins Agent container
-- Saves incoming reports into `received_reports/`
 
----
-
-## 3. Jenkins Controller & Agent Setup (Docker)
-
-### Step A: Start the Jenkins Controller
+Run automated tests inside the Compose `test` service:
 ```bash
-docker compose up -d fa23-bai-035-jenkins-controller
+docker compose run --rm test
 ```
-Access Jenkins UI at `http://localhost:8081`.
 
-### Step B: Configure Controller & Agent Node
-1. Set **Built-In Node** executors to `0` under **Manage Jenkins → Nodes → Built-In Node → Configure** so the Controller never executes builds.
-2. Create a new Permanent Agent node under **Manage Jenkins → Nodes → New Node**:
-   - **Node name:** `fa23-bai-035-linux`
-   - **Number of executors:** `2`
-   - **Remote root directory:** `/home/jenkins/agent`
-   - **Labels:** `fa23-bai-035-linux`
-   - **Launch method:** Launch agent by connecting it to the controller (WebSocket enabled)
-3. Copy the generated agent secret and create a `.env` file in the project root:
-   ```env
-   JENKINS_AGENT_SECRET=<your-generated-agent-secret>
-   ```
-
-### Step C: Build & Start the Jenkins Agent
+Verify persistence across `docker compose down` and `docker compose up -d`:
 ```bash
-docker compose up -d --build fa23-bai-035-jenkins-agent
+docker compose down
+docker compose up -d portal
 ```
-Verify both containers are running and monitor resource limits:
+
+> **What does `docker compose down -v` do?**  
+> Adding `-v` removes the named volume (`ruhma_portal_data`) declared in `compose.yaml` along with the containers and network, permanently deleting all saved submissions. Without `-v`, `docker compose down` stops and removes containers and networks while preserving `ruhma_portal_data`.
+
+Inspect the volume:
 ```bash
-docker ps --filter "name=fa23-bai-035"
-docker stats --no-stream fa23-bai-035-jenkins-controller fa23-bai-035-jenkins-agent
+docker volume ls
+docker volume inspect ruhma_portal_data
 ```
 
 ---
 
-## 4. Jenkins Pipeline Configuration
+## Task 4 & 5: Jenkins Pipeline & GitHub Webhook
 
-Create a **Pipeline** job named `fa23-bai-035-assignment-pipeline`:
-- **Build Triggers:** Poll SCM (`* * * * *`)
-- **Pipeline Definition:** Pipeline script from SCM
-- **SCM:** Git → `https://github.com/rumma12345/devops-assignment-3.git`
-- **Branch Specifier:** `*/main`
-- **Script Path:** `Jenkinsfile`
-
-### Pipeline Stages
-1. **Checkout:** Pulls the triggering GitHub commit.
-2. **Environment Check:** Prints job name, build number, agent name, workspace, and commit hash.
-3. **Install Dependencies:** Creates a Python virtual environment and installs `requirements.txt`.
-4. **Test:** Executes `pytest -v --junitxml=test-results.xml`. Marks the build as `FAILURE` if any test fails while allowing reporting stages to run.
-5. **Generate Report:** Parses actual test results into `test-report.json`.
-6. **Archive Artifacts:** Archives `test-report.json` and `test-results.xml` in Jenkins.
-7. **Send Report:** Sends `test-report.json` via HTTP POST to `http://host.docker.internal:5001/report`.
+- Jenkins job: `assignment-submission-portal` (Pipeline script from SCM, `main` branch, `Jenkinsfile`).
+- Triggered automatically on every `git push` via GitHub webhook (`https://public-squids-clap-qb4c.loca.lt/github-webhook/`).
+- Stages in `Jenkinsfile`:
+  1. **Docker Check:** Prints `docker version` and `docker compose version`.
+  2. **Build:** Builds `ruhma-assignment-portal:${BUILD_NUMBER}` (and `:${GIT_SHA}`, `:latest`).
+  3. **Test with Docker:** Runs `pytest -v --junitxml=/tmp/test-results.xml` via `docker run`, copies the JUnit XML, and removes the temporary container.
+  4. **Test with Compose:** Runs `docker compose -p portal-test-${BUILD_NUMBER} -f compose.yaml run --rm test` and cleans up temporary resources.
+  5. **Deploy:** Runs only if both test stages pass; updates `ruhma-assignment-portal` via Docker Compose attached to `ruhma_portal_data`.
+  6. **Health Check (Bonus):** Waits until `ruhma-assignment-portal` reports `healthy` and responds HTTP `200` on `/health`.
 
 ---
 
-## 5. Demonstrating Queueing & Passing/Failing Builds
+## Task 6: Demonstrated Workflow & Evidence
 
-- **Passing Build:** Push working code → Jenkins builds on `fa23-bai-035-linux` → `SUCCESS` → JSON report sent to receiver.
-- **Failing Build:** Introduce a validation defect in `app.py` and push → Jenkins tests fail → `FAILURE` → failed JSON report archived and sent to receiver.
-- **Corrected Build:** Fix validation in `app.py` and push → Jenkins build recovers → `SUCCESS` → updated JSON report sent to receiver.
-- **Agent Queueing:**
-  ```bash
-  docker stop fa23-bai-035-jenkins-agent
-  # Trigger pipeline in Jenkins -> stays in Build Queue waiting for fa23-bai-035-linux
-  docker start fa23-bai-035-jenkins-agent
-  # Agent reconnects and automatically executes the queued build
-  ```
+| Build | Commit | Result | Behaviour Verified |
+|---|---|---|---|
+| **#2** | `5685024` | `SUCCESS` | Automatic webhook trigger, all tests passed, portal deployed & healthy |
+| **#3** | `204123b` | `FAILURE` | Deliberate URL validation defect -> `Test with Docker` failed, `Deploy` skipped, saved submissions preserved |
+| **#4** | `6b793b1` | `SUCCESS` | Defect fixed -> all tests passed, portal redeployed, saved submissions still intact |
+
+### Screenshots
+
+- **Portal Persistence:** [01-portal-persistence.png](screenshots/01-portal-persistence.png)
+- **GitHub Webhook Delivery (200 OK):** [02-github-webhook-delivery.png](screenshots/02-github-webhook-delivery.png)
