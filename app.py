@@ -13,12 +13,19 @@ from flask import Flask, jsonify, redirect, render_template, request, url_for
 
 app = Flask(__name__)
 
-DEFAULT_STORAGE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "submissions.json")
-app.config["STORAGE_PATH"] = os.environ.get("SUBMISSIONS_FILE", DEFAULT_STORAGE_PATH)
+DEFAULT_DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+
+
+def get_data_dir() -> str:
+    data_dir = os.environ.get("DATA_DIR", DEFAULT_DATA_DIR)
+    os.makedirs(data_dir, exist_ok=True)
+    return data_dir
 
 
 def get_storage_path() -> str:
-    return app.config.get("STORAGE_PATH", DEFAULT_STORAGE_PATH)
+    if app.config.get("STORAGE_PATH"):
+        return app.config["STORAGE_PATH"]
+    return os.path.join(get_data_dir(), "submissions.json")
 
 
 def load_submissions() -> list:
@@ -36,8 +43,10 @@ def load_submissions() -> list:
 def save_submissions(submissions: list) -> None:
     path = get_storage_path()
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    tmp_path = f"{path}.tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(submissions, f, indent=2)
+    os.replace(tmp_path, path)
 
 
 def is_valid_url(url: str) -> bool:
@@ -156,4 +165,5 @@ def health():
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=False)
+    port = int(os.environ.get("PORT", 5000))
+    app.run(host="0.0.0.0", port=port, debug=False)

@@ -1,92 +1,92 @@
 pipeline {
-    agent {
-        label 'fa23-bai-035-linux'
-    }
+    agent any
 
     triggers {
-        pollSCM('* * * * *')
+        githubPush()
     }
 
     environment {
-        REPORT_RECEIVER_URL = 'http://host.docker.internal:5001/report'
-        VENV_DIR = '.venv'
+        IMAGE_NAME = 'ruhma-assignment-portal'
+        PORTAL_URL = 'http://host.docker.internal:5000/health'
     }
 
     stages {
-        stage('Checkout') {
+        stage('Docker Check') {
             steps {
-                echo '=== Stage 1: Checkout ==='
-                checkout scm
-            }
-        }
-
-        stage('Environment Check') {
-            steps {
-                echo '=== Stage 2: Environment Check ==='
+                echo '=== Stage: Docker & Compose Version Check ==='
                 sh '''
-                    echo "Job Name     : ${JOB_NAME}"
-                    echo "Build Number : ${BUILD_NUMBER}"
-                    echo "Agent Name   : ${NODE_NAME}"
-                    echo "Workspace    : ${WORKSPACE}"
-                    echo "Git Commit   : $(git rev-parse --short HEAD)"
-                    python3 --version
-                    git --version
+                    docker version
+                    docker compose version
                 '''
             }
         }
 
-        stage('Install Dependencies') {
+        stage('Build') {
             steps {
-                echo '=== Stage 3: Install Dependencies ==='
-                sh '''
-                    python3 -m venv ${VENV_DIR}
-                    . ${VENV_DIR}/bin/activate
-                    pip install --quiet --upgrade pip
-                    pip install --quiet -r requirements.txt
-                '''
-            }
-        }
-
-        stage('Test') {
-            steps {
-                echo '=== Stage 4: Test ==='
-                catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
-                    sh '''
-                        . ${VENV_DIR}/bin/activate
-                        python3 -m pytest -v --junitxml=test-results.xml
-                    '''
+                echo '=== Stage: Build Docker Image ==='
+                script {
+                    env.GIT_SHA = sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()
                 }
-            }
-        }
-
-        stage('Generate Report') {
-            steps {
-                echo '=== Stage 5: Generate Report ==='
                 sh '''
-                    . ${VENV_DIR}/bin/activate
-                    python3 generate_report.py test-results.xml test-report.json
-                    cat test-report.json
+                    docker build -t ${IMAGE_NAME}:${BUILD_NUMBER} -t ${IMAGE_NAME}:${GIT_SHA} -t ${IMAGE_NAME}:latest .
                 '''
             }
         }
 
-        stage('Archive Artifacts') {
+        stage('Test with Docker') {
             steps {
-                echo '=== Stage 6: Archive Artifacts ==='
-                archiveArtifacts artifacts: 'test-report.json, test-results.xml', allowEmptyArchive: false, fingerprint: true
+                echo '=== Stage: Test with Docker (docker run) ==='
+                sh '''
+                    CONTAINER_NAME="portal-docker-test-${BUILD_NUMBER}"
+                    docker rm -f "${CONTAINER_NAME}" 2>/dev/null || true
+                    EXIT_CODE=0
+                    docker run --name "${CONTAINER_NAME}" ${IMAGE_NAME}:${BUILD_NUMBER} pytest -v --junitxml=/tmp/test-results.xml || EXIT_CODE=$?
+                    docker cp "${CONTAINER_NAME}:/tmp/test-results.xml" test-results.xml 2>/dev/null || true
+                    docker rm -f "${CONTAINER_NAME}" 2>/dev/null || true
+                    exit ${EXIT_CODE}
+                '''
             }
         }
 
-        stage('Send Report') {
+        stage('Test with Compose') {
             steps {
-                echo '=== Stage 7: Send Report ==='
+                echo '=== Stage: Test with Compose (docker compose run) ==='
                 sh '''
-                    echo "Sending test-report.json to ${REPORT_RECEIVER_URL}..."
-                    curl --fail --show-error --silent \
-                        -X POST "${REPORT_RECEIVER_URL}" \
-                        -H "Content-Type: application/json" \
-                        --data-binary @test-report.json
-                    echo ""
+                    PROJECT_NAME="portal-test-${BUILD_NUMBER}"
+                    EXIT_CODE=0
+                    docker compose -p "${PROJECT_NAME}" -f compose.yaml run --rm test || EXIT_CODE=$?
+                    docker compose -p "${PROJECT_NAME}" -f compose.yaml down --remove-orphans 2>/dev/null || true
+                    exit ${EXIT_CODE}
+                '''
+            }
+        }
+
+        stage('Deploy') {
+            steps {
+                echo '=== Stage: Deploy Portal with Docker Compose ==='
+                sh '''
+                    docker compose -f compose.yaml up -d --no-build portal
+                '''
+            }
+        }
+
+        stage('Health Check') {
+            steps {
+                echo '=== Stage: Health-Checked Deployment Verification ==='
+                sh '''
+                    for i in $(seq 1 20); do
+                        STATUS=$(docker inspect --format='{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' ruhma-assignment-portal 2>/dev/null || echo "missing")
+                        echo "Attempt ${i}/20: container health=${STATUS}"
+                        if [ "${STATUS}" = "healthy" ]; then
+                            curl -fsS "${PORTAL_URL}"
+                            echo ""
+                            echo "Portal is healthy and answering HTTP requests!"
+                            exit 0
+                        fi
+                        sleep 3
+                    done
+                    echo "ERROR: Portal failed health check!"
+                    exit 1
                 '''
             }
         }
@@ -94,13 +94,17 @@ pipeline {
 
     post {
         always {
-            echo "Pipeline completed with result: ${currentBuild.currentResult}"
-        }
-        failure {
-            echo "Build #${env.BUILD_NUMBER} FAILED. Test report has been archived and sent to ${env.REPORT_RECEIVER_URL}."
+            junit allowEmptyResults: true, testResults: 'test-results.xml'
+            sh '''
+                docker rm -f "portal-docker-test-${BUILD_NUMBER}" 2>/dev/null || true
+                docker compose -p "portal-test-${BUILD_NUMBER}" -f compose.yaml down --remove-orphans 2>/dev/null || true
+            '''
         }
         success {
-            echo "Build #${env.BUILD_NUMBER} SUCCEEDED. All automated tests passed."
+            echo "Build #${env.BUILD_NUMBER} PASSED and portal is deployed and healthy."
+        }
+        failure {
+            echo "Build #${env.BUILD_NUMBER} FAILED. Deploy skipped (if tests failed); running portal and data remain unchanged."
         }
     }
 }

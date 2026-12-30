@@ -1,0 +1,51 @@
+services:
+  fa23-bai-035-jenkins-controller:
+    image: jenkins/jenkins:lts-alpine
+    container_name: fa23-bai-035-jenkins-controller
+    restart: unless-stopped
+    ports:
+      - "8081:8080"
+      - "50001:50000"
+    volumes:
+      - fa23-bai-035-jenkins-home:/var/jenkins_home
+    networks:
+      - fa23-bai-035-jenkins-network
+    cpus: 1.5
+    mem_limit: 1536m
+    environment:
+      - JAVA_OPTS=-Xmx1024m -Djenkins.install.runSetupWizard=false
+
+  fa23-bai-035-jenkins-agent:
+    build:
+      context: ./agent
+      dockerfile: Dockerfile
+    image: fa23-bai-035-jenkins-agent-image:latest
+    container_name: fa23-bai-035-jenkins-agent
+    restart: unless-stopped
+    depends_on:
+      - fa23-bai-035-jenkins-controller
+    volumes:
+      - fa23-bai-035-agent-workspace:/home/jenkins/agent
+    networks:
+      - fa23-bai-035-jenkins-network
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    cpus: 1.0
+    mem_limit: 768m
+    environment:
+      - JENKINS_URL=http://fa23-bai-035-jenkins-controller:8080
+      - JENKINS_AGENT_NAME=fa23-bai-035-linux
+      - JENKINS_AGENT_WORKDIR=/home/jenkins/agent
+      - JENKINS_WEB_SOCKET=true
+      - JENKINS_SECRET=${JENKINS_AGENT_SECRET}
+
+volumes:
+  fa23-bai-035-jenkins-home:
+    name: fa23-bai-035-jenkins-home
+  fa23-bai-035-agent-workspace:
+    name: fa23-bai-035-agent-workspace
+
+networks:
+  fa23-bai-035-jenkins-network:
+    name: fa23-bai-035-jenkins-network
+    driver: bridge

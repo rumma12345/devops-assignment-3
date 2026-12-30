@@ -9,10 +9,10 @@ from app import app, load_submissions
 
 
 @pytest.fixture
-def client(tmp_path):
-    storage_file = tmp_path / "test_submissions.json"
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
     app.config["TESTING"] = True
-    app.config["STORAGE_PATH"] = str(storage_file)
+    app.config.pop("STORAGE_PATH", None)
     with app.test_client() as test_client:
         yield test_client
 
