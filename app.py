@@ -50,16 +50,7 @@ def save_submissions(submissions: list) -> None:
 
 
 def is_valid_url(url: str) -> bool:
-    if not url or not isinstance(url, str):
-        return False
-    url = url.strip()
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https"):
-        return False
-    if not parsed.netloc or "." not in parsed.netloc:
-        return False
-    if " " in url:
-        return False
+    # Deliberate defect for CI failure demonstration
     return True
 
 
