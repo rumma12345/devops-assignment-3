@@ -105,5 +105,10 @@ docker volume inspect ruhma_portal_data
 
 ### Screenshots
 
-- **Portal Persistence:** [01-portal-persistence.png](screenshots/01-portal-persistence.png)
+- **Portal Persistence (Task 2 & 3):** [01-portal-persistence.png](screenshots/01-portal-persistence.png)
 - **GitHub Webhook Delivery (200 OK):** [02-github-webhook-delivery.png](screenshots/02-github-webhook-delivery.png)
+- **Jenkins Pipeline Overview & Build History:** [03-jenkins-pipeline-overview.png](screenshots/03-jenkins-pipeline-overview.png)
+- **Jenkins Failing Build (#3 — Defect Pushed, Deploy Skipped):** [04-jenkins-failing-build-3.png](screenshots/04-jenkins-failing-build-3.png)
+- **Jenkins Corrected Passing Build (#4):** [05-jenkins-passing-build-4.png](screenshots/05-jenkins-passing-build-4.png)
+- **Jenkins Build #4 Console (Deploy & Health Check):** [05b-jenkins-build-4-console.png](screenshots/05b-jenkins-build-4-console.png)
+- **Final Deployed Portal (Persisted Submissions Intact):** [06-portal-final-persisted.png](screenshots/06-portal-final-persisted.png)
