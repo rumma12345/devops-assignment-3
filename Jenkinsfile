@@ -65,7 +65,8 @@ pipeline {
             steps {
                 echo '=== Stage: Deploy Portal with Docker Compose ==='
                 sh '''
-                    docker compose -f compose.yaml up -d --no-build portal
+                    docker rm -f ruhma-assignment-portal 2>/dev/null || true
+                    docker compose -p ruhma-portal -f compose.yaml up -d --no-build portal
                 '''
             }
         }
